@@ -21,6 +21,7 @@
 #include <message_filters/subscriber.h>
 #include <message_filters/sync_policies/approximate_time.h>
 #include <message_filters/time_synchronizer.h>
+#include <nav_msgs/msg/occupancy_grid.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/joy.hpp>
@@ -91,6 +92,7 @@ private:
   std::string pub_runtime_topic_;
   std::string pub_waypoint_topic_;
   std::string pub_momentum_activation_count_topic_;
+  std::string pub_projected_map_topic_;
 
   // Bool
   bool kAutoStart;
@@ -101,6 +103,7 @@ private:
   bool kUseLineOfSightLookAheadPoint;
   bool kNoExplorationReturnHome;
   bool kUseMomentum;
+  bool kPublishProjectedMap;
 
   // Double
   double kKeyposeCloudDwzFilterLeafSize;
@@ -110,6 +113,10 @@ private:
   double kLookAheadDistance;
   double kExtendWayPointDistanceBig;
   double kExtendWayPointDistanceSmall;
+  double kProjectedMapResolution;
+  double kProjectedMapZMin;
+  double kProjectedMapZMax;
+  double kProjectedMapMargin;
 
   // Int
   int kDirectionChangeCounterThr;
@@ -247,6 +254,8 @@ private:
   rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr runtime_pub_;
   rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr
       momentum_activation_count_pub_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr
+      projected_map_pub_;
   // Debug
   rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr
       pointcloud_manager_neighbor_cells_origin_pub_;
@@ -299,6 +308,7 @@ private:
       const exploration_path_ns::ExplorationPath &local_path);
 
   void PublishRuntime();
+  void PublishProjectedMap();
   double GetRobotToHomeDistance();
   void PublishExplorationState();
   void PublishWaypoint();

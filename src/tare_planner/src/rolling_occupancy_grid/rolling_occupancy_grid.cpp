@@ -425,6 +425,33 @@ void RollingOccupancyGrid::GetVisualizationCloud(pcl::PointCloud<pcl::PointXYZI>
   }
 }
 
+void RollingOccupancyGrid::GetOccupancyCloud(pcl::PointCloud<pcl::PointXYZI>::Ptr& occupancy_cloud)
+{
+  occupancy_cloud->clear();
+  if (!initialized_)
+  {
+    return;
+  }
+
+  int cell_number = occupancy_array_->GetCellNumber();
+  for (int i = 0; i < cell_number; i++)
+  {
+    int array_ind = rolling_grid_->GetArrayInd(i);
+    CellState state = occupancy_array_->GetCellValue(array_ind);
+    if (state != CellState::OCCUPIED && state != CellState::FREE)
+    {
+      continue;
+    }
+    Eigen::Vector3d position = occupancy_array_->Ind2Pos(i);
+    pcl::PointXYZI point;
+    point.x = position.x();
+    point.y = position.y();
+    point.z = position.z();
+    point.intensity = state == CellState::OCCUPIED ? 1.0 : 0.0;
+    occupancy_cloud->points.push_back(point);
+  }
+}
+
 bool RollingOccupancyGrid::InRange(const Eigen::Vector3i& sub, const Eigen::Vector3i& sub_min,
                                    const Eigen::Vector3i& sub_max)
 {

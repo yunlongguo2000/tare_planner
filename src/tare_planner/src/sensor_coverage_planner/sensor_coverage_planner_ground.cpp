@@ -11,6 +11,9 @@
 
 #include "sensor_coverage_planner/sensor_coverage_planner_ground.h"
 #include "graph/graph.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Quaternion.h>
@@ -51,6 +54,8 @@ void SensorCoveragePlanner3D::ReadParameters() {
   this->declare_parameter<std::string>("pub_waypoint_topic_", "/way_point");
   this->declare_parameter<std::string>("pub_momentum_activation_count_topic_",
                                        "momentum_activation_count");
+  this->declare_parameter<std::string>("pub_projected_map_topic_",
+                                       "/tare_projected_map");
 
   // Bool
   this->declare_parameter<bool>("kAutoStart", false);
@@ -61,6 +66,7 @@ void SensorCoveragePlanner3D::ReadParameters() {
   this->declare_parameter<bool>("kUseLineOfSightLookAheadPoint", true);
   this->declare_parameter<bool>("kNoExplorationReturnHome", true);
   this->declare_parameter<bool>("kUseMomentum", false);
+  this->declare_parameter<bool>("kPublishProjectedMap", true);
 
   // Double
   this->declare_parameter<double>("kKeyposeCloudDwzFilterLeafSize", 0.2);
@@ -70,6 +76,10 @@ void SensorCoveragePlanner3D::ReadParameters() {
   this->declare_parameter<double>("kLookAheadDistance", 5.0);
   this->declare_parameter<double>("kExtendWayPointDistanceBig", 8.0);
   this->declare_parameter<double>("kExtendWayPointDistanceSmall", 3.0);
+  this->declare_parameter<double>("kProjectedMapResolution", 0.4);
+  this->declare_parameter<double>("kProjectedMapZMin", 0.25);
+  this->declare_parameter<double>("kProjectedMapZMax", 1.8);
+  this->declare_parameter<double>("kProjectedMapMargin", 1.0);
 
   // Int
   this->declare_parameter<int>("kDirectionChangeCounterThr", 4);
@@ -203,6 +213,7 @@ void SensorCoveragePlanner3D::ReadParameters() {
   this->get_parameter("pub_waypoint_topic_", pub_waypoint_topic_);
   this->get_parameter("pub_momentum_activation_count_topic_",
                       pub_momentum_activation_count_topic_);
+  this->get_parameter("pub_projected_map_topic_", pub_projected_map_topic_);
 
   this->get_parameter("kAutoStart", kAutoStart);
 
@@ -216,6 +227,7 @@ void SensorCoveragePlanner3D::ReadParameters() {
                       kUseLineOfSightLookAheadPoint);
   this->get_parameter("kNoExplorationReturnHome", kNoExplorationReturnHome);
   this->get_parameter("kUseMomentum", kUseMomentum);
+  this->get_parameter("kPublishProjectedMap", kPublishProjectedMap);
 
   this->get_parameter("kKeyposeCloudDwzFilterLeafSize",
                       kKeyposeCloudDwzFilterLeafSize);
@@ -226,6 +238,10 @@ void SensorCoveragePlanner3D::ReadParameters() {
   this->get_parameter("kExtendWayPointDistanceBig", kExtendWayPointDistanceBig);
   this->get_parameter("kExtendWayPointDistanceSmall",
                       kExtendWayPointDistanceSmall);
+  this->get_parameter("kProjectedMapResolution", kProjectedMapResolution);
+  this->get_parameter("kProjectedMapZMin", kProjectedMapZMin);
+  this->get_parameter("kProjectedMapZMax", kProjectedMapZMax);
+  this->get_parameter("kProjectedMapMargin", kProjectedMapMargin);
 
   this->get_parameter("kDirectionChangeCounterThr", kDirectionChangeCounterThr);
   this->get_parameter("kDirectionNoChangeCounterThr",
@@ -458,6 +474,11 @@ bool SensorCoveragePlanner3D::initialize() {
       this->create_publisher<std_msgs::msg::Float32>(pub_runtime_topic_, 2);
   momentum_activation_count_pub_ = this->create_publisher<std_msgs::msg::Int32>(
       pub_momentum_activation_count_topic_, 2);
+  if (kPublishProjectedMap) {
+    projected_map_pub_ =
+        this->create_publisher<nav_msgs::msg::OccupancyGrid>(
+            pub_projected_map_topic_, 1);
+  }
   // Debug
   pointcloud_manager_neighbor_cells_origin_pub_ =
       this->create_publisher<geometry_msgs::msg::PointStamped>(
@@ -1400,6 +1421,96 @@ void SensorCoveragePlanner3D::PublishRuntime() {
   runtime_pub_->publish(runtime_msg);
 }
 
+void SensorCoveragePlanner3D::PublishProjectedMap() {
+  if (!kPublishProjectedMap || !projected_map_pub_) {
+    return;
+  }
+  if (kProjectedMapResolution <= 0.0 || kProjectedMapZMin > kProjectedMapZMax) {
+    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
+                         "Invalid projected-map parameters; skipping publish");
+    return;
+  }
+
+  pcl::PointCloud<pcl::PointXYZI>::Ptr occupancy_cloud(
+      new pcl::PointCloud<pcl::PointXYZI>());
+  planning_env_->GetOccupancyCloud(occupancy_cloud);
+  if (occupancy_cloud->points.empty()) {
+    return;
+  }
+
+  double x_min = std::numeric_limits<double>::infinity();
+  double x_max = -std::numeric_limits<double>::infinity();
+  double y_min = std::numeric_limits<double>::infinity();
+  double y_max = -std::numeric_limits<double>::infinity();
+  int valid_count = 0;
+  for (const auto &point : occupancy_cloud->points) {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) ||
+        !std::isfinite(point.z)) {
+      continue;
+    }
+    if (point.z < kProjectedMapZMin || point.z > kProjectedMapZMax) {
+      continue;
+    }
+    x_min = std::min(x_min, static_cast<double>(point.x));
+    x_max = std::max(x_max, static_cast<double>(point.x));
+    y_min = std::min(y_min, static_cast<double>(point.y));
+    y_max = std::max(y_max, static_cast<double>(point.y));
+    valid_count++;
+  }
+  if (valid_count == 0) {
+    return;
+  }
+
+  const double resolution = kProjectedMapResolution;
+  const double margin = std::max(kProjectedMapMargin, resolution);
+  x_min = std::floor((x_min - margin) / resolution) * resolution;
+  y_min = std::floor((y_min - margin) / resolution) * resolution;
+  x_max = std::ceil((x_max + margin) / resolution) * resolution;
+  y_max = std::ceil((y_max + margin) / resolution) * resolution;
+  const int width = static_cast<int>(std::floor((x_max - x_min) / resolution)) + 1;
+  const int height = static_cast<int>(std::floor((y_max - y_min) / resolution)) + 1;
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+
+  nav_msgs::msg::OccupancyGrid map;
+  map.header.frame_id = kWorldFrameID;
+  map.header.stamp = this->now();
+  map.info.resolution = static_cast<float>(resolution);
+  map.info.width = static_cast<uint32_t>(width);
+  map.info.height = static_cast<uint32_t>(height);
+  map.info.origin.position.x = x_min;
+  map.info.origin.position.y = y_min;
+  map.info.origin.position.z = 0.0;
+  map.info.origin.orientation.w = 1.0;
+  map.data.assign(static_cast<size_t>(width * height), -1);
+
+  for (const auto &point : occupancy_cloud->points) {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) ||
+        !std::isfinite(point.z)) {
+      continue;
+    }
+    if (point.z < kProjectedMapZMin || point.z > kProjectedMapZMax) {
+      continue;
+    }
+    const int x_index =
+        static_cast<int>(std::floor((point.x - x_min) / resolution));
+    const int y_index =
+        static_cast<int>(std::floor((point.y - y_min) / resolution));
+    if (x_index < 0 || x_index >= width || y_index < 0 || y_index >= height) {
+      continue;
+    }
+    const size_t index = static_cast<size_t>(y_index * width + x_index);
+    if (point.intensity > 0.5) {
+      map.data[index] = 100;
+    } else if (map.data[index] != 100) {
+      map.data[index] = 0;
+    }
+  }
+
+  projected_map_pub_->publish(map);
+}
+
 double SensorCoveragePlanner3D::GetRobotToHomeDistance() {
   Eigen::Vector3d robot_position(robot_position_.x, robot_position_.y,
                                  robot_position_.z);
@@ -1491,6 +1602,7 @@ void SensorCoveragePlanner3D::execute() {
 
     // Update grid world
     UpdateGlobalRepresentation();
+    PublishProjectedMap();
 
     int viewpoint_candidate_count = UpdateViewPoints();
     if (viewpoint_candidate_count == 0) {

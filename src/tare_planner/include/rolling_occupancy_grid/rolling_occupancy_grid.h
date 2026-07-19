@@ -76,6 +76,7 @@ public:
   {
     return occupancy_cloud_;
   }
+  void GetOccupancyCloud(pcl::PointCloud<pcl::PointXYZI>::Ptr& occupancy_cloud);
   void GetVisualizationCloud(pcl::PointCloud<pcl::PointXYZI>::Ptr& vis_cloud);
 
 private:

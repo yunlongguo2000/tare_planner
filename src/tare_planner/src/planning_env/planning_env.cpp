@@ -220,6 +220,16 @@ void PlanningEnv::UpdateFrontiers()
   }
 }
 
+void PlanningEnv::GetOccupancyCloud(pcl::PointCloud<pcl::PointXYZI>::Ptr& occupancy_cloud)
+{
+  occupancy_cloud->clear();
+  pointcloud_manager_->GetOccupancyCloud(occupancy_cloud);
+
+  pcl::PointCloud<pcl::PointXYZI>::Ptr rolling_occupancy_cloud(new pcl::PointCloud<pcl::PointXYZI>());
+  rolling_occupancy_grid_->GetOccupancyCloud(rolling_occupancy_cloud);
+  *occupancy_cloud += *rolling_occupancy_cloud;
+}
+
 void PlanningEnv::UpdateTerrainCloud(const pcl::PointCloud<pcl::PointXYZI>::Ptr& cloud)
 {
   if (cloud->points.empty())

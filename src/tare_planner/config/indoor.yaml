@@ -15,6 +15,7 @@ tare_planner_node:
     pub_runtime_topic_ : /runtime
     pub_waypoint_topic_ : /way_point
     pub_momentum_activation_count_topic_ : momentum_activation_count
+    pub_projected_map_topic_ : /tare_projected_map
 
     kAutoStart : true
     kRushHome : true
@@ -23,6 +24,7 @@ tare_planner_node:
     kExtendWayPoint : true
     kUseLineOfSightLookAheadPoint : true
     kNoExplorationReturnHome : true
+    kPublishProjectedMap : true
     kExtendWayPointDistanceBig : 8.0
     kExtendWayPointDistanceSmall : 3.5
     kKeyposeCloudDwzFilterLeafSize : 0.2
@@ -30,6 +32,10 @@ tare_planner_node:
     kAtHomeDistThreshold : 0.5
     kTerrainCollisionThreshold : 0.5
     kLookAheadDistance : 8.0
+    kProjectedMapResolution : 0.4
+    kProjectedMapZMin : 0.25
+    kProjectedMapZMax : 1.8
+    kProjectedMapMargin : 1.0
     kUseMomentum : false 
     kDirectionChangeCounterThr : 6
     kDirectionNoChangeCounterThr : 5
